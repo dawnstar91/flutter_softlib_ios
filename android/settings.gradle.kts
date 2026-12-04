@@ -18,8 +18,8 @@ pluginManagement {
 
 plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
-    id("com.android.application") version "8.11.1" apply false   // ← 从 8.9.1 升级
-    id("org.jetbrains.kotlin.android") version "2.1.0" apply false
+    id("com.android.application") version "9.0.1" apply false   // ← 从 8.11.1 升级到 9.0.1+
+    id("org.jetbrains.kotlin.android") version "2.2.20" apply false // ← 从 2.1.0 升级到 2.2.20+
 }
 
 include(":app")
