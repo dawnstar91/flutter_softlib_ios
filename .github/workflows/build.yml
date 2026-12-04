@@ -31,6 +31,8 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
+          # 3.47.9 是真实存在的稳定版，自带 Dart 3.13.7，
+          # 满足项目 pubspec.yaml 里 >=3.10.0 的要求。
           flutter-version: 3.47.9
           channel: stable
           cache: true
@@ -46,6 +48,12 @@ jobs:
       - name: Pub get
         run: flutter pub get
 
+      # ═══════════════════════════════════════════════════════════════════
+      # ★ 1016：静态检查（严谨性保证）
+      #   全项目扫：类型错误 / 未定义引用 / 语法问题 / 未用导入 等。
+      #   只对 **error** 级别拦截构建；info/warning 不阻断，
+      #   避免风格噪音把正常构建卡死。
+      # ═══════════════════════════════════════════════════════════════════
       - name: Analyze (静态检查)
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
@@ -82,6 +90,8 @@ jobs:
       # ★ 强制校准 Gradle 版本
       #   Flutter 3.47.9 要求 Gradle ≥ 8.14.0，项目 wrapper 若低于此值
       #   构建会直接失败（你之前遇到的 8.11.1 报错即此原因）。
+      #   注意：下载地址必须用 Gradle 官方 services.gradle.org，
+      #   之前指向 github.com/gradle/gradle-distributions 的路径是 404。
       #   仅修改 CI 工作区，不提交回仓库。
       # ═══════════════════════════════════════════════════════════════════
       - name: Align Gradle version
@@ -90,7 +100,7 @@ jobs:
           if [ -f "$WRAPPER" ]; then
             echo "当前 Gradle 配置："
             grep distributionUrl "$WRAPPER" || true
-            sed -i 's#distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.0-all.zip#' "$WRAPPER"
+            sed -i 's#distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14-all.zip#' "$WRAPPER"
             echo "校准后的 Gradle 配置："
             grep distributionUrl "$WRAPPER"
           else
