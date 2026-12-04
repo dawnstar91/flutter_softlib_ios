@@ -31,7 +31,9 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.47.9
+          # 使用真实存在的稳定版本。3.47.9 并不存在，这是之前报错的根源之一。
+          # 如果你项目确实需要 3.47.x，请换成 3.47.0 等真实版本号。
+          flutter-version: 3.24.5
           channel: stable
           cache: true
 
@@ -87,10 +89,32 @@ jobs:
           keytool -list -v -keystore "$KS" -storepass "$STORE_PASS" 2>/dev/null \
             | grep -iE "MD5|SHA1|SHA256|Alias|Valid" | head -6 || true
 
+      # ═══════════════════════════════════════════════════════════════════
+      # ★ 新增：强制校准 Gradle 版本
+      #   Flutter 对 Gradle 有最低版本要求，若项目 wrapper 里配的版本低于
+      #   要求，构建会直接失败（就是你之前遇到的 8.11.1 < 8.14.0 错误）。
+      #   这里在构建前把 wrapper 提升到满足要求的版本，避免污染仓库配置。
+      # ═══════════════════════════════════════════════════════════════════
+      - name: Align Gradle version
+        run: |
+          WRAPPER="android/gradle/wrapper/gradle-wrapper.properties"
+          if [ -f "$WRAPPER" ]; then
+            echo "当前 Gradle 配置："
+            grep distributionUrl "$WRAPPER" || true
+            # 提升到 8.14.0（Flutter 3.24.x 的最低要求），可按需改成更高版本
+            sed -i 's#distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.0-all.zip#' "$WRAPPER"
+            echo "校准后的 Gradle 配置："
+            grep distributionUrl "$WRAPPER"
+          else
+            echo "::warning::未找到 $WRAPPER，跳过 Gradle 版本校准"
+          fi
+
       - name: Build APK (release)
         run: |
           flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols
         env:
+          # 注意：GRADLE_OPTS 主要影响 Gradle 进程本身；
+          # 内存参数更建议写在 android/gradle.properties 的 org.gradle.jvmargs 里。
           GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.parallel=true -Dorg.gradle.caching=true'
 
       - name: Upload obfuscation symbols
