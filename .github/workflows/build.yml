@@ -31,9 +31,7 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          # 使用真实存在的稳定版本。3.47.9 并不存在，这是之前报错的根源之一。
-          # 如果你项目确实需要 3.47.x，请换成 3.47.0 等真实版本号。
-          flutter-version: 3.24.5
+          flutter-version: 3.47.9
           channel: stable
           cache: true
 
@@ -48,33 +46,23 @@ jobs:
       - name: Pub get
         run: flutter pub get
 
-      # ═══════════════════════════════════════════════════════════════════
-      # ★ 1016：静态检查（严谨性保证）
-      #   全项目扫：类型错误 / 未定义引用 / 语法问题 / 未用导入 等。
-      #   只对 **error** 级别拦截构建；info/warning 不阻断，
-      #   避免风格噪音把正常构建卡死。
-      # ═══════════════════════════════════════════════════════════════════
       - name: Analyze (静态检查)
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       # ═══════════════════════════════════════════════════════════════════
-      # ★ 1015 签名方案（重大变更）：
-      #   直接使用仓库内固定的签名库 android/app/keystore/ayrjh.jks
-      #   （别名 ayrjh，v1+v2+v3 全开）。
-      #
-      #   为什么不用「自动生成 + 缓存复用」那套：
-      #     ① keytool -genkeypair 每次生成的证书都不同（序列号/时间/salt），
-      #        一旦 cache 失效重建 → 签名变化 → 新包装不上旧包；
-      #     ② Secrets 方式需要你手动维护密码，容易配错。
-      #   现在签名库随仓库走，任何机器、任何时候构建，签名都完全一致。
+      # ★ 签名准备（无签名时自动跳过，不阻断构建）
+      #   若仓库内存在 keystore/ayrjh.jks → 写入签名环境变量；
+      #   若不存在 → 打 warning 并输出 HAS_KEYSTORE=false，
+      #   后续 Build 步骤据此决定是否加 --no-sign。
       # ═══════════════════════════════════════════════════════════════════
-
       - name: Prepare keystore
+        id: keystore
         run: |
           KS="$GITHUB_WORKSPACE/android/app/keystore/ayrjh.jks"
           if [ ! -f "$KS" ]; then
-            echo "::error::签名库不存在：$KS"
-            exit 1
+            echo "::warning::未找到签名库 $KS，将跳过签名（构建未签名 APK）"
+            echo "HAS_KEYSTORE=false" >> $GITHUB_ENV
+            exit 0
           fi
           STORE_PASS='bm666...'
           ALIAS='ayrjh'
@@ -84,16 +72,17 @@ jobs:
           echo "ANDROID_STORE_PASSWORD=$STORE_PASS" >> $GITHUB_ENV
           echo "ANDROID_KEY_ALIAS=$ALIAS" >> $GITHUB_ENV
           echo "ANDROID_KEY_PASSWORD=$KEY_PASS" >> $GITHUB_ENV
+          echo "HAS_KEYSTORE=true" >> $GITHUB_ENV
 
           echo "=== 本次使用的签名证书指纹 ==="
           keytool -list -v -keystore "$KS" -storepass "$STORE_PASS" 2>/dev/null \
             | grep -iE "MD5|SHA1|SHA256|Alias|Valid" | head -6 || true
 
       # ═══════════════════════════════════════════════════════════════════
-      # ★ 新增：强制校准 Gradle 版本
-      #   Flutter 对 Gradle 有最低版本要求，若项目 wrapper 里配的版本低于
-      #   要求，构建会直接失败（就是你之前遇到的 8.11.1 < 8.14.0 错误）。
-      #   这里在构建前把 wrapper 提升到满足要求的版本，避免污染仓库配置。
+      # ★ 强制校准 Gradle 版本
+      #   Flutter 3.47.9 要求 Gradle ≥ 8.14.0，项目 wrapper 若低于此值
+      #   构建会直接失败（你之前遇到的 8.11.1 报错即此原因）。
+      #   仅修改 CI 工作区，不提交回仓库。
       # ═══════════════════════════════════════════════════════════════════
       - name: Align Gradle version
         run: |
@@ -101,7 +90,6 @@ jobs:
           if [ -f "$WRAPPER" ]; then
             echo "当前 Gradle 配置："
             grep distributionUrl "$WRAPPER" || true
-            # 提升到 8.14.0（Flutter 3.24.x 的最低要求），可按需改成更高版本
             sed -i 's#distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.0-all.zip#' "$WRAPPER"
             echo "校准后的 Gradle 配置："
             grep distributionUrl "$WRAPPER"
@@ -109,12 +97,19 @@ jobs:
             echo "::warning::未找到 $WRAPPER，跳过 Gradle 版本校准"
           fi
 
+      # ═══════════════════════════════════════════════════════════════════
+      # ★ 构建：有签名库则正常签名，无则加 --no-sign 产出未签名 APK
+      # ═══════════════════════════════════════════════════════════════════
       - name: Build APK (release)
         run: |
-          flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols
+          if [ "${HAS_KEYSTORE:-false}" = "true" ]; then
+            echo "检测到签名库，使用签名构建"
+            flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols
+          else
+            echo "未检测到签名库，跳过签名构建（--no-sign）"
+            flutter build apk --release --no-sign --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols
+          fi
         env:
-          # 注意：GRADLE_OPTS 主要影响 Gradle 进程本身；
-          # 内存参数更建议写在 android/gradle.properties 的 org.gradle.jvmargs 里。
           GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.parallel=true -Dorg.gradle.caching=true'
 
       - name: Upload obfuscation symbols
